@@ -21,6 +21,8 @@ pub enum Keyword {
     In,
     Import,
     Not,
+    And,
+    Or,
     True,
     False,
 }
@@ -48,6 +50,8 @@ pub fn lookup_keyword(ident: &str) -> Option<Keyword> {
         "in" => Some(Keyword::In),
         "import" => Some(Keyword::Import),
         "not" => Some(Keyword::Not),
+        "and" => Some(Keyword::And),
+        "or" => Some(Keyword::Or),
         "True" | "true" => Some(Keyword::True),
         "False" | "false" => Some(Keyword::False),
         _ => None,

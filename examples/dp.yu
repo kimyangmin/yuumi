@@ -1,0 +1,58 @@
+// DP 예제 모음: cargo run --release -- examples/dp.yu
+
+// 1) 피보나치 (bottom-up)
+def fib(int n):
+    int[] dp = [0] * (n + 1)
+    dp[1] = 1
+    for i in range(2, n + 1):
+        dp[i] = dp[i - 1] + dp[i - 2]
+    return dp[n]
+
+// 2) 0/1 배낭: 1차원 배열을 뒤에서부터 채운다
+def knapsack(int[] weights, int[] values, int capacity):
+    int[] dp = [0] * (capacity + 1)
+    for i in range(len(weights)):
+        for w in range(capacity, weights[i] - 1, -1):
+            dp[w] = max(dp[w], dp[w - weights[i]] + values[i])
+    return dp[capacity]
+
+// 3) 최장 공통 부분 수열: 2차원 배열과 문자열 인덱싱
+def lcs(str a, str b):
+    int[][] dp = [[0] * (len(b) + 1)] * (len(a) + 1)
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            if a[i - 1] == b[j - 1]:
+                dp[i][j] = dp[i - 1][j - 1] + 1
+            else:
+                dp[i][j] = max(dp[i - 1][j], dp[i][j - 1])
+    return dp[len(a)][len(b)]
+
+// 4) 동전 교환 (top-down 메모이제이션)
+def coins(int[] kinds, int[] memo, int amount):
+    if amount == 0:
+        return 0
+    if memo[amount] != -1:
+        return memo[amount]
+    int best = 1000000000
+    for c in range(len(kinds)):
+        if kinds[c] <= amount:
+            best = min(best, coins(kinds, memo, amount - kinds[c]) + 1)
+    memo[amount] = best
+    return best
+
+// 5) 최장 증가 부분 수열
+def lis(int[] seq):
+    int[] dp = [1] * len(seq)
+    for i in range(len(seq)):
+        for j in range(i):
+            if seq[j] < seq[i] and dp[j] + 1 > dp[i]:
+                dp[i] = dp[j] + 1
+    return max(dp)
+
+println("fib(80) =", fib(80))
+println("knapsack =", knapsack([2, 3, 4, 5], [3, 4, 5, 6], 5))
+println("lcs =", lcs("ACAYKP", "CAPCAK"))
+
+int[] memo = [-1] * 5001
+println("coins =", coins([1, 5, 12], memo, 5000))
+println("lis =", lis([10, 20, 10, 30, 20, 50]))

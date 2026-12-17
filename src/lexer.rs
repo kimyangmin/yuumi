@@ -28,8 +28,12 @@ pub enum Token {
     In,
     Import,
     Not,
+    And,
+    Or,
     True,
     False,
+    LBracket,
+    RBracket,
     Colon,
     Comma,
     Dot,
@@ -67,6 +71,8 @@ impl<'a> Lexer<'a> {
         let mut tokens = Vec::new();
         let mut indent_stack = vec![0usize];
         let mut in_block_comment = false;
+        // ( [ 안에서는 줄바꿈과 들여쓰기를 무시한다.
+        let mut bracket_depth = 0usize;
 
         for raw_line in self.input.lines() {
             let line = Self::strip_comments(raw_line, &mut in_block_comment)?;
@@ -75,29 +81,42 @@ impl<'a> Lexer<'a> {
                 continue;
             }
 
-            if line.starts_with('\t') {
-                return Err("tabs are not supported for indentation".to_string());
-            }
-
-            let indent = line.chars().take_while(|ch| *ch == ' ').count();
-            let current_indent = *indent_stack.last().unwrap_or(&0);
-
-            if indent > current_indent {
-                indent_stack.push(indent);
-                tokens.push(Token::Indent);
-            } else if indent < current_indent {
-                while indent < *indent_stack.last().unwrap_or(&0) {
-                    indent_stack.pop();
-                    tokens.push(Token::Dedent);
+            let mut indent = 0usize;
+            if bracket_depth == 0 {
+                if line.starts_with('\t') {
+                    return Err("tabs are not supported for indentation".to_string());
                 }
 
-                if indent != *indent_stack.last().unwrap_or(&0) {
-                    return Err(format!("inconsistent indentation level: {indent}"));
+                indent = line.chars().take_while(|ch| *ch == ' ').count();
+                let current_indent = *indent_stack.last().unwrap_or(&0);
+
+                if indent > current_indent {
+                    indent_stack.push(indent);
+                    tokens.push(Token::Indent);
+                } else if indent < current_indent {
+                    while indent < *indent_stack.last().unwrap_or(&0) {
+                        indent_stack.pop();
+                        tokens.push(Token::Dedent);
+                    }
+
+                    if indent != *indent_stack.last().unwrap_or(&0) {
+                        return Err(format!("inconsistent indentation level: {indent}"));
+                    }
                 }
             }
 
+            let first_new = tokens.len();
             self.tokenize_line(&line[indent..], &mut tokens)?;
-            tokens.push(Token::Newline);
+            for token in &tokens[first_new..] {
+                match token {
+                    Token::LParen | Token::LBracket => bracket_depth += 1,
+                    Token::RParen | Token::RBracket => bracket_depth = bracket_depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            if bracket_depth == 0 {
+                tokens.push(Token::Newline);
+            }
         }
 
         if in_block_comment {
@@ -117,6 +136,7 @@ impl<'a> Lexer<'a> {
         let chars: Vec<char> = line.chars().collect();
         let mut out = String::new();
         let mut i = 0usize;
+        let mut in_string = false;
 
         while i < chars.len() {
             if *in_block_comment {
@@ -127,6 +147,24 @@ impl<'a> Lexer<'a> {
                     i += 1;
                 }
                 continue;
+            }
+
+            if in_string {
+                out.push(chars[i]);
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    out.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == '"' {
+                    in_string = false;
+                }
+                i += 1;
+                continue;
+            }
+
+            if chars[i] == '"' {
+                in_string = true;
             }
 
             if chars[i] == '/' && i + 1 < chars.len() {
@@ -228,6 +266,14 @@ impl<'a> Lexer<'a> {
                     } else {
                         tokens.push(Token::Greater);
                     }
+                }
+                '[' => {
+                    chars.next();
+                    tokens.push(Token::LBracket);
+                }
+                ']' => {
+                    chars.next();
+                    tokens.push(Token::RBracket);
                 }
                 '(' => {
                     chars.next();
@@ -377,6 +423,8 @@ impl<'a> Lexer<'a> {
             Some(Keyword::In) => Token::In,
             Some(Keyword::Import) => Token::Import,
             Some(Keyword::Not) => Token::Not,
+            Some(Keyword::And) => Token::And,
+            Some(Keyword::Or) => Token::Or,
             Some(Keyword::True) => Token::True,
             Some(Keyword::False) => Token::False,
             None => Token::Identifier(ident),

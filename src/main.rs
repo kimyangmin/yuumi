@@ -3,9 +3,24 @@ use std::fs;
 use std::path::Path;
 use std::process;
 
-use yuumi::{create_backend, Lexer, NativeBackendKind, Parser, Value};
+use yuumi::{run_program, Lexer, Parser};
+
+/// 예약만 하는 크기라 실제로 쓴 만큼만 메모리를 차지한다.
+const STACK_SIZE: usize = 256 << 20;
+/// 재귀가 아닌 부분(런타임 함수 등)을 위해 남겨 두는 스택
+const STACK_RESERVE: usize = 4 << 20;
 
 fn main() {
+    let interpreter = std::thread::Builder::new()
+        .stack_size(STACK_SIZE)
+        .spawn(run)
+        .expect("failed to start the main thread");
+    if interpreter.join().is_err() {
+        process::exit(101);
+    }
+}
+
+fn run() {
     let script_path = parse_cli(env::args().skip(1));
     let source = match load_source(script_path.as_deref()) {
         Ok(source) => source,
@@ -15,8 +30,7 @@ fn main() {
         }
     };
 
-    let mut lexer = Lexer::new(&source);
-    let tokens = match lexer.tokenize() {
+    let tokens = match Lexer::new(&source).tokenize() {
         Ok(tokens) => tokens,
         Err(err) => {
             eprintln!("lexer error: {err}");
@@ -24,28 +38,17 @@ fn main() {
         }
     };
 
-    let mut parser = Parser::new(tokens);
-    let program_ast = match parser.parse() {
-        Ok(program_ast) => program_ast,
+    let program = match Parser::new(tokens).parse() {
+        Ok(program) => program,
         Err(err) => {
             eprintln!("parser error: {err}");
             process::exit(1);
         }
     };
 
-    let result = create_backend(NativeBackendKind::Cranelift).execute_program(&program_ast);
-
-    match result {
-        Ok(value) => {
-            // 스크립트 실행 모드에서는 스크립트가 만든 출력만 보여준다.
-            if script_path.is_none() {
-                println!("engine: native\nsource: {source}\nresult: {}", format_result(value));
-            }
-        }
-        Err(err) => {
-            eprintln!("runtime error: {err}");
-            process::exit(1);
-        }
+    if let Err(err) = run_program(&program, STACK_SIZE - STACK_RESERVE) {
+        eprintln!("compile error: {err}");
+        process::exit(1);
     }
 }
 
@@ -79,11 +82,6 @@ fn load_source(script_path: Option<&str>) -> Result<String, String> {
 
             fs::read_to_string(path).map_err(|err| format!("failed to read '{path}': {err}"))
         }
-        None => Ok("int score = 30\nif score == 30:\n    print(score)\nelse:\n    print(0)\n".to_string()),
+        None => Ok("int score = 30\nif score == 30:\n    println(score)\nelse:\n    println(0)\n".to_string()),
     }
-}
-
-
-fn format_result(value: Value) -> String {
-    value.to_string()
 }

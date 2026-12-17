@@ -1,20 +1,17 @@
 # Yuumi
 
-현재 `Yuumi`는 **native(Cranelift) 엔진 고정**으로 실행되는 정적 타입 스크립트 언어입니다.
+`Yuumi`는 파이썬처럼 들여쓰기를 쓰는 정적 타입 언어입니다.
+스크립트 전체를 타입 검사한 뒤 Cranelift로 네이티브 코드로 컴파일해서 바로 실행합니다.
 
 ## 실행
 
 ```bash
-cargo run -- script.yu
+cargo run --release -- script.yu
 ```
 
-- `--engine=...` 옵션은 무시됩니다.
-- `.yu` 확장자 파일만 실행할 수 있습니다.
-- 단순 수치/문자열 중심 코드는 JIT 경로를 사용하고, `def`/`class` 같은 고급 문법은 evaluator 경로로 실행됩니다.
+`.yu` 확장자 파일만 실행할 수 있습니다. 예제는 [examples/dp.yu](examples/dp.yu), 속도 측정은 [PERFORMANCE.md](PERFORMANCE.md)를 보세요.
 
-## 현재 지원 문법
-
-### 1) 변수 선언 / 재할당
+## 문법
 
 ```yu
 int a = 10
@@ -22,245 +19,75 @@ float b = 1.5f
 double c = 2.0
 bool ok = True
 str name = "yuumi"
+int[] dp = [0] * 100
+int[][] grid = [[0] * 4] * 3      // 각 행은 서로 독립
 
-a = 20
-name = "mike"
-b = 3        # 3.0 으로 변환됨
-```
+def add(int x, int y):            // 반환 타입은 생략하면 추론
+    return x + y
 
-사용자 정의 클래스 타입 선언도 가능합니다.
+int def fact(int n):              // 직접 적을 수도 있음
+    if n < 2:
+        return 1
+    return n * fact(n - 1)
 
-```yu
-class Box:
-    public int value = 0
-
-Box b = Box()
-```
-
-### 2) 다중 변수 스왑 (파이썬 스타일)
-
-```yu
-int a = 10
-int b = 20
-int c = 30
-
-a, b, c = c, b, a
-```
-
-- 좌/우 변수 개수는 같아야 합니다.
-- 좌/우에 등장하는 변수 집합이 같아야 합니다.
-- 중복 변수명은 허용하지 않습니다.
-- 각 대입 위치에서 타입이 다르면 에러가 납니다.
-
-### 3) 함수 정의 (`def`)
-
-```yu
-public def add(int a, int b):
-    return a + b
-
-println(add(2, 3))
-```
-
-지원 사항:
-- `def name(...):` 문법
-- 들여쓰기 블록 본문
-- `return expr`
-- 파라미터 타입 명시 가능
-- 메서드의 `self` 파라미터는 타입 없이 사용
-
-### 4) 클래스 정의 (`class`)
-
-```yu
 class Counter:
-    public int value = 0
-
-    public def init(self, int start):
-        self.value = start
-
-    public def inc(self):
-        self.value = self.value + 1
-        return self.value
-
-Counter c = Counter(10)
-println(c.value)
-println(c.inc())
-```
-
-지원 사항:
-- `class Name:` 문법
-- 필드 선언
-- 메서드 선언
-- 생성자 역할의 `init(self, ...)`
-- 멤버 접근: `obj.field`
-- 메서드 호출: `obj.method(...)`
-- 멤버 대입: `self.value = ...`, `obj.value = ...`
-
-### 5) 접근 제한자
-
-지원 키워드:
-- `public`
-- `default`
-- `private`
-- `protect`
-
-예:
-
-```yu
-class Box:
-    public int open = 1
-    private int secret = 2
-    protect int hidden = 3
-
-    public def init(self):
-        return 0
-```
-
-현재 규칙:
-- `public`, `default`: 외부 접근 가능
-- `private`, `protect`: 같은 클래스 내부 메서드에서만 접근 가능
-
-예:
-
-```yu
-class Box:
-    private int secret = 7
-    public def init(self):
-        return 0
-
-Box b = Box()
-println(b.secret)   # runtime error
-```
-
-### 6) 제어문
-
-```yu
-if a > 0:
-    println("positive")
-elif a == 0:
-    println("zero")
-else:
-    println("negative")
-
-while a < 5:
-    a = a + 1
-
-for i in range(3):
-    println(i)
-
-for i in range(2, 5):
-    println(i)
-```
-
-### 7) 연산
-
-- 산술: `+ - * /`
-- 비교: `== != < <= > >=`
-- 단항: `-x`, `not x`
-
-문자열 특수 연산:
-
-```yu
-println("ab" + "cd")   # abcd
-println("*" * 4)       # ****
-println(3 * "ab")      # ababab
-```
-
-## 내장 함수
-
-### 출력
-
-```yu
-print(10, 20, 30)      # 10 20 30  (개행 없음)
-println(10, 20, 30)    # 10 20 30  (개행 있음)
-```
-
-- 콤마 인자는 공백으로 구분되어 출력됩니다.
-
-### 입력
-
-```yu
-str name = input("name: ")
-println("hello", name)
-```
-
-- `input()` 또는 `input(prompt)` 형태를 지원합니다.
-
-### 타입 확인
-
-```yu
-println(type(10))        # int
-println(type(3.0f))      # float
-println(type(2.0))       # double
-println(type(True))      # bool
-println(type("x"))      # str
-println(type(Box()))     # Box
-```
-
-### 타입 변환
-
-```yu
-println(str(10))            # 10
-println(int("42"))         # 42
-println(float("3"))        # 3.0
-println(double("3"))       # 3.0
-println(float(str(3)))      # 3.0
-println(double(str(3)))     # 3.0
-```
-
-변환 실패 시 런타임 에러가 발생합니다.
-
-예:
-
-```yu
-int x = int("abc")
-# runtime error: cannot convert 'abc' to int
-```
-
-## 숫자/캐스팅 규칙 요약
-
-- `double -> float` 변환은 허용됩니다. (정밀도 손실 가능)
-- `int -> float`, `int -> double` 변환은 허용됩니다. (`a = 3` -> `3.0`)
-- `str("3") -> float/double` 변환은 허용됩니다. 결과는 `3.0` 형태로 출력됩니다.
-- `bool -> float/double` 직접 변환은 허용되지 않습니다.
-
-## 리터럴 규칙
-
-- `int`: `10`, `-3`
-- `float`: `1.5f`, `3f`
-- `double`: `1.5`, `3.0`
-- `bool`: `True`, `False`
-- `str`: `"text"`
-
-## 현재 제한 사항
-
-- 엔진 선택은 없습니다. 항상 native 진입점을 사용합니다.
-- 클래스 상속은 없습니다.
-- `protect`는 현재 `private`와 동일하게 동작합니다.
-- `default`는 현재 `public`처럼 동작합니다.
-- `%`(modulo) 연산자는 없습니다.
-- `&T`, `&mut T` 빌려쓰기 선언은 문법은 남아 있지만 native/evaluator 경로에서 사실상 지원 대상이 아닙니다.
-
-## 간단 예제
-
-```yu
-public def add(int a, int b):
-    return a + b
-
-class Box:
     public int value = 0
     private int secret = 1
 
-    public def init(self, int start):
+    def init(self, int start):
         self.value = start
-        self.secret = start + 10
 
-    public def inc(self):
+    def inc(self):
         self.value = self.value + 1
         return self.value
 
-println(add(2, 3))
+if a > 0 and not ok:
+    println("x")
+elif a == 0:
+    println("zero")
+else:
+    println("other")
 
-Box b = Box(5)
-println(type(b), b.value)
-println(b.inc())
+while a < 20:
+    a = a + 1
+
+for i in range(3):                // range(시작, 끝, 간격)도 가능
+    println(i)
+
+int p = 1
+int q = 2
+p, q = q, p                       // 양쪽에 같은 변수들만
+dp[0] = add(p, q)
+grid[1][2] = 5
+println(Counter(10).inc(), dp[0], len(dp), max(dp), min(3, 4))
 ```
+
+- 타입: `int`(64비트), `float`, `double`, `bool`, `str`, 클래스, 배열(`T[]`, `T[][]`)
+- 연산: `+ - * / %`, `== != < <= > >=`, `and or not`, `-x`. int끼리의 `/`는 정수 나눗셈
+- 문자열: `+`, `* n`, `s[i]`, `len(s)`
+- 배열: `a[i]`, `a.append(v)`, `[x] * n`, `len`, `min`, `max`
+- 내장 함수: `print`, `println`, `input`, `type`, `str`, `int`, `float`, `double`
+- 클래스: 단일 상속 `class B(A):`, 접근 제한 `public` `default` `private` `protect`
+- 가져오기: `import 모듈` 또는 `import "경로.yu"` (최상위에서만)
+- 주석: `//`, `/* */`
+
+## 동작 규칙
+
+- 타입 에러(선언 안 한 변수, 타입 불일치, 접근 제한 위반 등)는 **실행 전에** `compile error`로 알려 줍니다.
+- `def`와 `class`는 최상위에만 쓸 수 있습니다.
+- 함수에서는 자기 지역 변수와 최상위(전역) 변수만 보입니다.
+- `return` 값이 있는 함수가 `return` 없이 끝나면 실행 에러입니다.
+- 배열은 대입하거나 함수에 넘기면 같은 배열을 공유합니다.
+- 실행 에러: 인덱스 범위 초과(음수 포함), 0으로 나누기, 스택 넘침, 문자열 변환 실패
+- int 오버플로는 C처럼 **검사 없이 넘칩니다.**
+- **메모리를 해제하지 않습니다.** 반복문 안에서 배열이나 문자열을 계속 만들면 사용량이 계속 늘어납니다.
+- 재귀만 하고 반환값의 타입을 알 수 없으면 `int def f(...)`처럼 타입을 적어야 합니다.
+
+## 구조
+
+| 파일 | 역할 |
+|---|---|
+| `src/lexer.rs`, `src/parser.rs` | 토큰화와 구문 분석 |
+| `src/sema.rs` | 타입 검사, 타입이 정해진 IR 생성 |
+| `src/codegen.rs` | Cranelift 네이티브 코드 생성 |
+| `src/runtime.rs` | 생성된 코드가 호출하는 함수 (출력, 문자열, 배열) |

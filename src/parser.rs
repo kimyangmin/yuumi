@@ -1,6 +1,6 @@
 use crate::builtins::is_range_function;
 use crate::lexer::Token;
-use crate::runtime::{BindingMode, TypeName};
+use crate::types::{BindingMode, TypeName};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +72,11 @@ pub enum Stmt {
         member: String,
         value: Expr,
     },
+    IndexAssign {
+        object: Expr,
+        index: Expr,
+        value: Expr,
+    },
     Swap {
         left: Vec<String>,
         right: Vec<String>,
@@ -89,6 +94,7 @@ pub enum Stmt {
         name: String,
         start: Expr,
         end: Expr,
+        step: Option<Expr>,
         body: Vec<Stmt>,
     },
 }
@@ -101,6 +107,11 @@ pub enum Expr {
     StringLiteral(String),
     BoolLiteral(bool),
     Variable(String),
+    List(Vec<Expr>),
+    Index {
+        object: Box<Expr>,
+        index: Box<Expr>,
+    },
     Call {
         name: String,
         args: Vec<Expr>,
@@ -144,6 +155,8 @@ pub enum BinaryOp {
     Lte,
     Gt,
     Gte,
+    And,
+    Or,
 }
 
 pub struct Parser {
@@ -175,7 +188,7 @@ impl Parser {
                 let access = self.parse_access_level()?;
                 if matches!(self.peek(), Token::Def) {
                     self.parse_function_def(access, None)
-                } else if Self::is_type_name_start(self.peek()) && matches!(self.peek_offset(1), Token::Def) {
+                } else if Self::is_type_name_start(self.peek()) && matches!(self.peek_offset(self.type_len()), Token::Def) {
                     let return_type = self.parse_type_name()?;
                     self.parse_function_def(access, Some(return_type))
                 } else {
@@ -183,7 +196,7 @@ impl Parser {
                 }
             }
             Token::Def => self.parse_function_def(AccessLevel::Default, None),
-            token if Self::is_type_name_start(token) && matches!(self.peek_offset(1), Token::Def) => {
+            token if Self::is_type_name_start(token) && matches!(self.peek_offset(self.type_len()), Token::Def) => {
                 let return_type = self.parse_type_name()?;
                 self.parse_function_def(AccessLevel::Default, Some(return_type))
             }
@@ -235,6 +248,11 @@ impl Parser {
 
         match target {
             Expr::Variable(name) => Ok(Some(Stmt::Assign { name, value })),
+            Expr::Index { object, index } => Ok(Some(Stmt::IndexAssign {
+                object: *object,
+                index: *index,
+                value,
+            })),
             Expr::Member { object, member } => Ok(Some(Stmt::MemberAssign {
                 object: *object,
                 member,
@@ -325,7 +343,7 @@ impl Parser {
 
         let (return_type, expects_def) = if matches!(self.peek(), Token::Def) {
             (None, true)
-        } else if Self::is_type_name_start(self.peek()) && matches!(self.peek_offset(1), Token::Def) {
+        } else if Self::is_type_name_start(self.peek()) && matches!(self.peek_offset(self.type_len()), Token::Def) {
             (Some(self.parse_type_name()?), true)
         } else {
             (None, false)
@@ -464,7 +482,16 @@ impl Parser {
     }
 
     fn looks_like_named_decl(&self) -> bool {
-        matches!(self.peek(), Token::Identifier(_)) && matches!(self.peek_offset(1), Token::Identifier(_))
+        matches!(self.peek(), Token::Identifier(_)) && matches!(self.peek_offset(self.type_len()), Token::Identifier(_))
+    }
+
+    /// 현재 위치의 타입 표기(`int`, `int[][]`)가 차지하는 토큰 수
+    fn type_len(&self) -> usize {
+        let mut len = 1;
+        while matches!(self.peek_offset(len), Token::LBracket) && matches!(self.peek_offset(len + 1), Token::RBracket) {
+            len += 2;
+        }
+        len
     }
 
     fn parse_var_decl(&mut self) -> Result<Stmt, String> {
@@ -498,15 +525,21 @@ impl Parser {
     }
 
     fn parse_type_name(&mut self) -> Result<TypeName, String> {
-        match self.advance() {
-            Token::Int => Ok(TypeName::Int),
-            Token::Float => Ok(TypeName::Float),
-            Token::Double => Ok(TypeName::Double),
-            Token::Bool => Ok(TypeName::Bool),
-            Token::Str => Ok(TypeName::Str),
-            Token::Identifier(name) => Ok(TypeName::Named(name)),
-            other => Err(format!("expected type name, found {other:?}")),
+        let mut ty = match self.advance() {
+            Token::Int => TypeName::Int,
+            Token::Float => TypeName::Float,
+            Token::Double => TypeName::Double,
+            Token::Bool => TypeName::Bool,
+            Token::Str => TypeName::Str,
+            Token::Identifier(name) => TypeName::Named(name),
+            other => return Err(format!("expected type name, found {other:?}")),
+        };
+        while matches!(self.peek(), Token::LBracket) && matches!(self.peek_offset(1), Token::RBracket) {
+            self.advance();
+            self.advance();
+            ty = TypeName::List(Box::new(ty));
         }
+        Ok(ty)
     }
 
     fn parse_if_statement(&mut self) -> Result<Stmt, String> {
@@ -524,9 +557,13 @@ impl Parser {
             branches.push((condition, self.parse_suite()?));
         }
 
-        self.expect(Token::Else, "expected 'else' after if/elif chain")?;
-        self.expect(Token::Colon, "expected ':' after else")?;
-        let else_branch = self.parse_suite()?;
+        let else_branch = if matches!(self.peek(), Token::Else) {
+            self.advance();
+            self.expect(Token::Colon, "expected ':' after else")?;
+            self.parse_suite()?
+        } else {
+            Vec::new()
+        };
 
         Ok(Stmt::If {
             branches,
@@ -559,7 +596,7 @@ impl Parser {
         }
 
         self.expect(Token::LParen, "expected '(' after range")?;
-        let (start, end) = self.parse_range_args()?;
+        let (start, end, step) = self.parse_range_args()?;
         self.expect(Token::RParen, "expected ')' after range arguments")?;
         self.expect(Token::Colon, "expected ':' after for header")?;
         let body = self.parse_suite()?;
@@ -568,26 +605,31 @@ impl Parser {
             name,
             start,
             end,
+            step,
             body,
         })
     }
 
-    fn parse_range_args(&mut self) -> Result<(Expr, Expr), String> {
+    fn parse_range_args(&mut self) -> Result<(Expr, Expr, Option<Expr>), String> {
         if matches!(self.peek(), Token::RParen) {
             return Err("range() requires at least one argument".to_string());
         }
 
         let first = self.parse_expression()?;
-        if matches!(self.peek(), Token::Comma) {
-            self.advance();
-            let second = self.parse_expression()?;
-            if matches!(self.peek(), Token::Comma) {
-                return Err("range() supports up to two arguments".to_string());
-            }
-            Ok((first, second))
-        } else {
-            Ok((Expr::IntLiteral(0), first))
+        if !matches!(self.peek(), Token::Comma) {
+            return Ok((Expr::IntLiteral(0), first, None));
         }
+        self.advance();
+        let second = self.parse_expression()?;
+        if !matches!(self.peek(), Token::Comma) {
+            return Ok((first, second, None));
+        }
+        self.advance();
+        let third = self.parse_expression()?;
+        if matches!(self.peek(), Token::Comma) {
+            return Err("range() supports up to three arguments".to_string());
+        }
+        Ok((first, second, Some(third)))
     }
 
     fn parse_suite(&mut self) -> Result<Vec<Stmt>, String> {
@@ -606,7 +648,35 @@ impl Parser {
     }
 
     fn parse_expression(&mut self) -> Result<Expr, String> {
-        self.parse_comparison()
+        self.parse_or()
+    }
+
+    fn parse_or(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_and()?;
+        while matches!(self.peek(), Token::Or) {
+            self.advance();
+            let right = self.parse_and()?;
+            left = Expr::Binary {
+                left: Box::new(left),
+                op: BinaryOp::Or,
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_and(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_comparison()?;
+        while matches!(self.peek(), Token::And) {
+            self.advance();
+            let right = self.parse_comparison()?;
+            left = Expr::Binary {
+                left: Box::new(left),
+                op: BinaryOp::And,
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
     }
 
     fn parse_comparison(&mut self) -> Result<Expr, String> {
@@ -722,6 +792,18 @@ impl Parser {
                     Ok(Expr::Variable(name))
                 }
             }
+            Token::LBracket => {
+                let mut items = Vec::new();
+                while !matches!(self.peek(), Token::RBracket) {
+                    items.push(self.parse_expression()?);
+                    if !matches!(self.peek(), Token::Comma) {
+                        break;
+                    }
+                    self.advance();
+                }
+                self.expect(Token::RBracket, "expected ']' after list items")?;
+                Ok(Expr::List(items))
+            }
             Token::LParen => {
                 let expr = self.parse_expression()?;
                 self.expect(Token::RParen, "expected ')' after expression")?;
@@ -761,6 +843,15 @@ impl Parser {
     fn parse_postfix(&mut self, mut expr: Expr) -> Result<Expr, String> {
         loop {
             match self.peek() {
+                Token::LBracket => {
+                    self.advance();
+                    let index = self.parse_expression()?;
+                    self.expect(Token::RBracket, "expected ']' after index")?;
+                    expr = Expr::Index {
+                        object: Box::new(expr),
+                        index: Box::new(index),
+                    };
+                }
                 Token::Dot => {
                     self.advance();
                     let member = match self.advance() {
@@ -833,7 +924,7 @@ impl Parser {
 mod tests {
     use super::{BinaryOp, Expr, Parser, Stmt, UnaryOp};
     use crate::lexer::{Lexer, Token};
-    use crate::runtime::{BindingMode, TypeName};
+    use crate::types::{BindingMode, TypeName};
 
     #[test]
     fn parses_precedence_correctly() {
